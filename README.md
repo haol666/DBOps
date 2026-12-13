@@ -1,1 +1,70 @@
 # DBOps
+
+Rust 数据运维平台：用声明式 YAML 管道管理「文件数据的清洗、聚合、落湖、出报表」，单二进制交付，本地优先。
+
+灵感来自 Kettle/NXIN 的分层思路——**借它的架构分层（设计/调度/执行/血缘分离）与概念模型（管道/步骤/调度），引擎层用 Rust 原生数据栈（Polars / DuckDB）替换，绝不移植 Kettle 引擎本体。**
+
+## 设计原则
+
+- **YAML 是唯一正式管道格式**，不兼容任何外部存量格式（ktr 之类只留 trait 预留口，见下）
+- **File-first**：步骤间以文件工件（Parquet 等）引用传递，GB 级数据不进内存
+- **单机优先**：SQLite 存元数据，DuckDB/Polars 做数据处理；数据规模撑不住再谈分布式
+- **部署形态**：musl 静态编译单二进制 + 内嵌 SQLite，scp 到目标机即跑，覆盖 x86_64 与 aarch64（六耳 RK3588 等）
+- **预留不预支**：所有扩展点先定义 trait 契约，按真实需求再实现
+
+## 架构
+
+```
+                  ┌────────────────────────────────────┐
+                  │        dbops-server (axum)         │
+                  │  /healthz  /api/version            │
+                  │  /api/pipelines  (YAML 提交即校验)  │
+                  └──────────────┬─────────────────────┘
+                                 │ rusqlite
+                  ┌──────────────▼─────────────────────┐
+                  │   SQLite 元数据（pipeline/run/log） │
+                  └────────────────────────────────────┘
+
+dbops-core（契约层，执行器只面向 trait 编程）
+  ├─ Source / Step / Sink   数据流三件套      M1 实装
+  ├─ Engine                 执行后端可替换     M2 实装 duckdb_query
+  └─ Porter                 外部格式进出口     仅预留：ktr 存量出现才实现，上限 30 组件
+```
+
+Registry 注册中心对应 NXIN 的责任链 Factory：新增组件 = 实现 trait + 注册，不改核心。
+
+## 快速开始
+
+```bash
+cargo run --bin dbops
+# DBOPS_LISTEN=0.0.0.0:8000 DBOPS_DB=data/dbops.db cargo run --bin dbops
+
+# 提交一条管道（提交即解析校验）——或用任何方式把 examples/nytaxis.yaml 内容作为 spec_yaml 字段 POST
+curl -X POST localhost:8000/api/pipelines -H 'content-type: application/json' \
+  -d @<(python3 -c "import json;print(json.dumps({'spec_yaml':open('examples/nytaxis.yaml').read()}))")
+
+curl localhost:8000/api/pipelines
+```
+
+## 路线图
+
+| 里程碑 | 内容 | 状态 |
+|---|---|---|
+| M0 | 仓库骨架、trait 契约、YAML 管道模型与校验、axum + SQLite 元数据层、双架构 musl CI | ✅ |
+| M1 | 管道执行器（DAG 拓扑执行)、cron 调度、执行历史、WebSocket 实时日志 | |
+| M2 | Polars/DuckDB 步骤集（csv_load / parquet_write / duckdb_query / xlsx_export），22.3GB 网约车数据集实测 | |
+| M3 | sqlparser-rs 血缘、最简前端 | |
+| M4 | 并入数字资产底座，任务结算包沉淀 | |
+
+## 构建（静态 musl）
+
+```bash
+cross build --release --target x86_64-unknown-linux-musl
+cross build --release --target aarch64-unknown-linux-musl
+```
+
+推送到 `main` 自动触发 CI（fmt / clippy / test + 双架构静态构建产物）；打 `v*` 标签自动发布 Release。
+
+## License
+
+AGPL-3.0-or-later（见 LICENSE）。

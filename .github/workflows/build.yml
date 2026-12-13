@@ -1,0 +1,91 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: fmt / clippy / test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace
+
+  build-musl:
+    name: musl ${{ matrix.target }}
+    needs: check
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # x86_64: 服务器；aarch64: 六耳 RK3588 等 ARM 设备
+        target:
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install cross
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cross
+
+      - name: Build (static musl)
+        run: cross build --release --target ${{ matrix.target }}
+
+      - name: Verify static linking
+        run: |
+          file target/${{ matrix.target }}/release/dbops
+          readelf -d target/${{ matrix.target }}/release/dbops | grep -q NEEDED && {
+            echo '::error::binary is dynamically linked'; exit 1; } || echo 'static OK'
+
+      - name: Package
+        run: |
+          cp target/${{ matrix.target }}/release/dbops .
+          tar czf dbops-${{ matrix.target }}.tar.gz dbops
+          sha256sum dbops-${{ matrix.target }}.tar.gz > dbops-${{ matrix.target }}.tar.gz.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dbops-${{ matrix.target }}
+          path: |
+            dbops-${{ matrix.target }}.tar.gz
+            dbops-${{ matrix.target }}.tar.gz.sha256
+          if-no-files-found: error
+
+      - name: Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dbops-*.tar.gz
+            dbops-*.tar.gz.sha256

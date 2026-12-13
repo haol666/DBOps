@@ -1,0 +1,43 @@
+# DBOps 管道示例：网约车数据清洗（组件 M1 实装后可运行）
+# 字段定义见 crates/dbops-core/src/spec.rs
+api_version: dbops/v1
+name: nytaxis-daily
+
+description: 网约车开放数据日度入湖：CSV(GB18030) 转码 -> Parquet -> DuckDB 聚合
+
+schedule:
+  cron: "0 3 * * *" # 每天 03:00
+  enabled: false
+
+steps:
+  - id: raw
+    kind: csv_load
+    description: 读取当日原始订单/轨迹 CSV（GB18030 编码）
+    params:
+      path: data/烟台网约车数据/订单发起/*.csv
+      encoding: gb18030
+      format: csv
+
+  - id: parquet
+    kind: parquet_write
+    depends_on: [raw]
+    params:
+      input: raw
+      partition_by: dt
+
+  - id: agg
+    kind: duckdb_query
+    depends_on: [parquet]
+    params:
+      sql: |
+        SELECT dt, county, count(*) AS orders, avg(fee) AS avg_fee
+        FROM read_parquet('data/lake/nytaxis/*/*.parquet')
+        GROUP BY dt, county
+      memory_limit: 4GB
+
+  - id: report
+    kind: xlsx_export
+    depends_on: [agg]
+    params:
+      input: agg
+      template: xlsx/网约车按区经济评估.xlsx

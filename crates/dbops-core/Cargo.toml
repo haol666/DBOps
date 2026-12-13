@@ -1,0 +1,13 @@
+[package]
+name = "dbops-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "DBOps 数据管道核心：YAML 规范、trait 契约与组件注册中心"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+thiserror.workspace = true
