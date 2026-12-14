@@ -14,7 +14,7 @@
 
 use dbops_core::Result;
 use serde::{Deserialize, Serialize};
-use sqlparser::ast::{SetExpr, Statement, TableFactor, TableWithJoins};
+use sqlparser::ast::{SelectItem, SetExpr, Statement, TableFactor, TableWithJoins};
 use sqlparser::dialect::DuckDbDialect;
 use sqlparser::parser::Parser;
 
@@ -102,7 +102,6 @@ fn walk_body(body: &SetExpr, ctx: &mut Ctx) -> Vec<Projected> {
             // 投影
             let mut cols = vec![];
             for item in &sel.projection {
-                use sqlparser::ast::SelectItem;
                 match item {
                     SelectItem::UnnamedExpr(e) => cols.push(Projected {
                         name: expr_name(e),
