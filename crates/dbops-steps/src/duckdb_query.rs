@@ -277,7 +277,9 @@ mod tests {
         .unwrap_or_default();
         assert!(check.contains("370600"), "check: {check}");
         assert!(check.contains("370612"), "check: {check}");
-        assert!(check.contains("8"), "check: {check}"); // 3+5 汇总行
+        // GROUP BY area：每区一行，370600→3、370612→5（CSV 输出为 3.0/5.0）
+        assert!(check.contains("3.0"), "check: {check}");
+        assert!(check.contains("5.0"), "check: {check}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
