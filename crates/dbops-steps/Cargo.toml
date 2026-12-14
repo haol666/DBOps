@@ -1,0 +1,18 @@
+[package]
+name = "dbops-steps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "DBOps 数据处理步骤集：Polars / DuckDB CLI / XLSB / XLSX"
+
+[dependencies]
+calamine = { version = "0.40.0", features = ["dates"] }
+dbops-core = { path = "../dbops-core" }
+encoding_rs = "0.8.44"
+glob = "0.3.4"
+polars = { version = "0.55.2", default-features = false, features = ["lazy", "csv", "parquet", "strings", "temporal", "dtype-full"] }
+polars-utils = "0.55.2"
+rust_xlsxwriter = "0.106.0"
+serde.workspace = true
+serde_json.workspace = true

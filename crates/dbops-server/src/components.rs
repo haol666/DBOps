@@ -1,8 +1,8 @@
-//! 内置组件：M1 演示级（纯 std 实现，不引数据处理依赖）。
+//! 内置组件：M1 演示组件 + M2 数据处理步骤集。
 //!
-//! 作用是打通「触发→执行→落历史→日志流」全链路；M2 的
-//! csv_load / parquet_write / duckdb_query / xlsx_export 会以同样的
-//! trait 契约加入，执行器无需感知差异。
+//! M1 演示（demo_source/count_rows/print_sink）打通「触发→执行→落历史→日志流」；
+//! M2 数据处理组件来自 `dbops-steps`（csv_load/xlsb_load/parquet_write/
+//! duckdb_query/xlsx_export），同一 trait 契约，执行器无感知差异。
 //!
 //! 组件参数一律从 `params: serde_json::Value` 读取，缺失走默认值。
 
@@ -11,12 +11,13 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// 构建默认注册表。
+/// 构建默认注册表：M1 演示组件 + M2 数据处理组件。
 pub fn default_registry() -> Registry {
     let mut r = Registry::new();
     r.register_source(Arc::new(DemoSource));
     r.register_step(Arc::new(CountRows));
     r.register_sink(Arc::new(PrintSink));
+    dbops_steps::register(&mut r);
     r
 }
 

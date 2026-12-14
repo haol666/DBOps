@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 dbops-core = { path = "../dbops-core" }
+dbops-steps = { path = "../dbops-steps" }
 
 axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["full"] }

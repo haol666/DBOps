@@ -1,0 +1,58 @@
+# M2 网约车数据处理管道：CSV/XLSB 入湖 → DuckDB 聚合 → Excel 报表
+# 提交后触发即可跑；路径按 DATASET_DIR 环境变量约定（脚本内替换绝对路径）
+#
+# 说明：分两路 source（明文 CSV 与轨迹 XLSB），下游统一 Parquet；
+# duckdb_query 用 read_parquet 通配直接查询整个湖。
+api_version: dbops/v1
+name: nytaxis-m2
+
+description: 网约车数据 M2 压测管道（订单 CSV + 轨迹 XLSB → Parquet → DuckDB 聚合 → XLSX）
+
+schedule:
+  cron: "0 3 * * *"
+  enabled: false
+
+steps:
+  - id: orders
+    kind: csv_load
+    description: 订单发起 CSV（GB18030）→ Parquet
+    params:
+      path: DATASET_DIR/订单发起/*.csv
+      encoding: gb18030
+      output_dir: WORK_DIR/lake/orders
+      name: orders
+
+  - id: traj
+    kind: xlsb_load
+    description: 出租车历史轨迹 XLSB → Parquet
+    params:
+      path: WORK_DIR/traj_xlsb/*.xlsb
+      output_dir: WORK_DIR/lake/traj
+      name: traj
+
+  - id: agg
+    kind: duckdb_query
+    depends_on: [orders]
+    description: 按行政区和日聚合订单量（DuckDB 直接扫描 parquet 湖）
+    params:
+      sql: |
+        SELECT substr(订单发起时间, 1, 8) AS dt,
+               发起地行政区划代码 AS area,
+               count(*) AS orders,
+               avg(CAST(预计出发地点纬度 AS DOUBLE)) AS lat_avg,
+               avg(CAST(预计出发地点经度 AS DOUBLE)) AS lon_avg
+        FROM read_parquet('WORK_DIR/lake/orders/*.parquet')
+        GROUP BY dt, area
+        ORDER BY dt, area
+      memory_limit: 4GB
+      threads: 4
+      output: WORK_DIR/out/area_daily.parquet
+      name: area_daily
+
+  - id: report
+    kind: xlsx_export
+    depends_on: [agg]
+    params:
+      input: area_daily
+      output: WORK_DIR/out/网约车按区日订单统计.xlsx
+      sheet: area_daily

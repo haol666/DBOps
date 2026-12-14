@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/dbops-core", "crates/dbops-server"]
+members = ["crates/dbops-core", "crates/dbops-server", "crates/dbops-steps"]
 
 [workspace.package]
 version = "0.1.0"
