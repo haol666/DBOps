@@ -118,6 +118,13 @@ fn walk_body(body: &SetExpr, ctx: &mut Ctx) -> Vec<Projected> {
                             origin: None,
                         })
                     }
+                    // 0.62+ 新增形态（如 DuckDB `SELECT a b, c d FROM t`），按通配处理
+                    _ other => {
+                        cols.push(Projected {
+                            name: expr_of_star_or_unnamed(other),
+                            origin: None,
+                        })
+                    }
                 }
             }
             cols
@@ -170,6 +177,12 @@ fn walk_factor(tf: &TableFactor, ctx: &mut Ctx) {
         TableFactor::TableFunction { expr, .. } => ctx.push_source(&expr.to_string()),
         _ => {}
     }
+}
+
+fn expr_of_star_or_unnamed(item: &SelectItem) -> String {
+    // 尽力给个可读名；拿不到就 "expr"
+    let s = format!("{item}");
+    s.chars().take(40).collect()
 }
 
 fn expr_name(e: &sqlparser::ast::Expr) -> String {
