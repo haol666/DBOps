@@ -119,12 +119,10 @@ fn walk_body(body: &SetExpr, ctx: &mut Ctx) -> Vec<Projected> {
                         })
                     }
                     // 0.62+ 新增形态（如 DuckDB `SELECT a b, c d FROM t`），按通配处理
-                    _ other => {
-                        cols.push(Projected {
-                            name: expr_of_star_or_unnamed(other),
-                            origin: None,
-                        })
-                    }
+                    _ => cols.push(Projected {
+                        name: expr_of_star_or_unnamed(item),
+                        origin: None,
+                    }),
                 }
             }
             cols
