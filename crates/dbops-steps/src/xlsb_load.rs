@@ -64,10 +64,7 @@ fn header_names(row: &[Data]) -> Vec<String> {
             let base = match d {
                 Data::String(s) if !s.trim().is_empty() => s.trim().to_string(),
                 Data::Empty => format!("col_{i}"),
-                other => cell_string(other)
-                    .unwrap_or_default()
-                    .trim()
-                    .to_string(),
+                other => cell_string(other).unwrap_or_default().trim().to_string(),
             };
             let base = if base.is_empty() {
                 format!("col_{i}")
@@ -86,7 +83,11 @@ fn header_names(row: &[Data]) -> Vec<String> {
 }
 
 impl XlsbLoad {
-    fn convert_one(src: &Path, out_dir: &Path, sheet: Option<&str>) -> Result<(PathBuf, usize, u64)> {
+    fn convert_one(
+        src: &Path,
+        out_dir: &Path,
+        sheet: Option<&str>,
+    ) -> Result<(PathBuf, usize, u64)> {
         let mut wb = open_workbook_auto(src)
             .map_err(|e| Error::Exec(format!("打开 {}: {e}", src.display())))?;
         let sheet_name = match sheet {
