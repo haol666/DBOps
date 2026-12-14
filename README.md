@@ -46,6 +46,8 @@ curl -X POST localhost:8000/api/pipelines -H 'content-type: application/json' \
 curl localhost:8000/api/pipelines
 ```
 
+> **部署注意**：SQLite 元数据库（`DBOPS_DB`）必须放在**本地文件系统**。SMB/NFS 等网络共享上 POSIX 文件锁不可靠，会报 `database is locked`（已在 QNAP SMB 挂载上实测复现）。管道产物数据目录（`DBOPS_DATA_DIR`）可放共享盘，元数据库不放。
+
 ## 路线图
 
 | 里程碑 | 内容 | 状态 |
