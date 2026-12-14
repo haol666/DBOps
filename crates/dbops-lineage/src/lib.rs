@@ -96,7 +96,7 @@ fn walk_body(body: &SetExpr, ctx: &mut Ctx) -> Vec<Projected> {
             for t in &sel.from {
                 walk_relation(t, ctx);
                 for j in &t.joins {
-                    walk_relation(&j.relation, ctx);
+                    walk_factor(&j.relation, ctx);
                 }
             }
             // 投影
@@ -134,21 +134,30 @@ fn walk_body(body: &SetExpr, ctx: &mut Ctx) -> Vec<Projected> {
 }
 
 fn walk_relation(t: &TableWithJoins, ctx: &mut Ctx) {
-    match &t.relation {
+    walk_factor(&t.relation, ctx);
+}
+
+fn walk_factor(tf: &TableFactor, ctx: &mut Ctx) {
+    match tf {
         TableFactor::Table {
             name,
             args: Some(args),
             ..
         } => {
             // 函数表：read_parquet('path') 等——取首个字符串字面量作为表名
-            if let Some(sqlparser::ast::FunctionArg::Unnamed(
-                sqlparser::ast::FunctionArgExpr::Expr(sqlparser::ast::Expr::Value(
-                    sqlparser::ast::Value::SingleQuotedString(s),
-                )),
-            )) = args.args.first()
-            {
-                ctx.push_source(s);
-            } else {
+            let mut matched = false;
+            for arg in &args.args {
+                if let sqlparser::ast::FunctionArg::Unnamed(
+                    sqlparser::ast::FunctionArgExpr::Expr(sqlparser::ast::Expr::Value(vws)),
+                ) = arg
+                {
+                    if let sqlparser::ast::Value::SingleQuotedString(s) = &vws.value {
+                        ctx.push_source(s);
+                        matched = true;
+                    }
+                }
+            }
+            if !matched {
                 ctx.push_source(&name.to_string());
             }
         }
@@ -186,13 +195,15 @@ fn expr_origin(e: &sqlparser::ast::Expr) -> Option<(String, String)> {
             parts[parts.len() - 1].value.clone(),
         )),
         Expr::Function(f) => {
-            // count(x) 等聚合：追溯到内部列
-            for arg in &f.args {
-                if let sqlparser::ast::FunctionArg::Unnamed(
-                    sqlparser::ast::FunctionArgExpr::Expr(inner),
-                ) = arg
-                {
-                    return expr_origin(inner);
+            // count(x) 等聚合：追溯到内部列（args 是 FunctionArguments enum）
+            if let sqlparser::ast::FunctionArguments::List(list) = &f.args {
+                for arg in &list.args {
+                    if let sqlparser::ast::FunctionArg::Unnamed(
+                        sqlparser::ast::FunctionArgExpr::Expr(inner),
+                    ) = arg
+                    {
+                        return expr_origin(inner);
+                    }
                 }
             }
             None
