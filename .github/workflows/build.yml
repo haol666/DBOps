@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Release 步骤需要 contents: write（默认只读会 403 Resource not accessible）
+permissions:
+  contents: write
+
 env:
   CARGO_TERM_COLOR: always
 
