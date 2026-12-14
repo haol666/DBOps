@@ -240,10 +240,8 @@ fn _dt(_d: &Dataset) {}
 mod tests {
     use super::*;
     use crate::components;
-    use crate::config::Config;
     use crate::state::AppState;
     use dbops_core::PipelineSpec;
-    use std::path::PathBuf;
 
     fn state() -> AppState {
         let dir = std::env::temp_dir().join(format!("dbops-val-{}", std::process::id()));
@@ -345,9 +343,3 @@ steps:
         assert!(cols.iter().any(|c| c["target_column"] == "n"));
     }
 }
-
-// 避免未使用导入警告（tests 用了 state）
-#[allow(unused_imports)]
-use crate::config::Config as _Config;
-#[allow(unused_imports)]
-use std::path::PathBuf as _PB;

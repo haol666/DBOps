@@ -49,8 +49,9 @@ async fn static_asset(uri: axum::http::Uri) -> impl IntoResponse {
 
 fn serve_asset(path: &str) -> axum::response::Response {
     use axum::http::{header, StatusCode};
+    use rust_embed::RustEmbed;
     match crate::assets::Assets::get(path) {
-        Some(data) => {
+        Some(file) => {
             let mime = match path.rsplit('.').next() {
                 Some("html") => "text/html; charset=utf-8",
                 Some("js") => "application/javascript",
@@ -58,7 +59,11 @@ fn serve_asset(path: &str) -> axum::response::Response {
                 Some("svg") => "image/svg+xml",
                 _ => "application/octet-stream",
             };
-            ([(header::CONTENT_TYPE, mime)], data).into_response()
+            (
+                [(header::CONTENT_TYPE, mime)],
+                axum::body::Body::from(file.data),
+            )
+                .into_response()
         }
         None => (StatusCode::NOT_FOUND, "not found").into_response(),
     }
