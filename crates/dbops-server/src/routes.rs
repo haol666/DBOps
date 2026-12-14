@@ -49,7 +49,7 @@ async fn static_asset(uri: axum::http::Uri) -> impl IntoResponse {
 
 fn serve_asset(path: &str) -> axum::response::Response {
     use axum::http::{header, StatusCode};
-    match crate::assets::Assets.get(path) {
+    match crate::assets::Assets::get(path) {
         Some(data) => {
             let mime = match path.rsplit('.').next() {
                 Some("html") => "text/html; charset=utf-8",
