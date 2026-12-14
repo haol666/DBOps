@@ -55,16 +55,12 @@ pub fn validate(state: &AppState, spec: &PipelineSpec, check_paths: bool) -> Vec
             issues.push(Issue {
                 level: Level::Error,
                 step_id: Some(st.id.clone()),
-                message: format!(
-                    "kind '{}' 未注册（可用: {:?})",
-                    st.kind,
-                    {
-                        let mut all = reg.source_kinds();
-                        all.extend(reg.step_kinds());
-                        all.extend(reg.sink_kinds());
-                        all
-                    }
-                ),
+                message: format!("kind '{}' 未注册（可用: {:?})", st.kind, {
+                    let mut all = reg.source_kinds();
+                    all.extend(reg.step_kinds());
+                    all.extend(reg.sink_kinds());
+                    all
+                }),
             });
             continue;
         }
@@ -90,7 +86,9 @@ pub fn validate(state: &AppState, spec: &PipelineSpec, check_paths: bool) -> Vec
                                 issues.push(Issue {
                                     level: Level::Warning,
                                     step_id: Some(st.id.clone()),
-                                    message: format!("glob 无匹配文件（定时管道可忽略）: {pattern}"),
+                                    message: format!(
+                                        "glob 无匹配文件（定时管道可忽略）: {pattern}"
+                                    ),
                                 });
                             }
                         }
@@ -110,9 +108,13 @@ pub fn validate(state: &AppState, spec: &PipelineSpec, check_paths: bool) -> Vec
                 .map(|v| {
                     v.as_str()
                         .map(|s| vec![s.to_string()])
-                        .or_else(|| v.as_array().map(|a| {
-                            a.iter().filter_map(|x| x.as_str().map(String::from)).collect()
-                        }))
+                        .or_else(|| {
+                            v.as_array().map(|a| {
+                                a.iter()
+                                    .filter_map(|x| x.as_str().map(String::from))
+                                    .collect()
+                            })
+                        })
                         .unwrap_or_default()
                 })
                 .unwrap_or_default();
@@ -309,7 +311,7 @@ steps:
   - id: q
     kind: duckdb_query
     params: { sql: "SELEKT bogus" }
-";
+"#;
         let spec = PipelineSpec::from_yaml(bad).unwrap();
         let issues = validate(&s, &spec, false);
         assert!(issues
@@ -333,7 +335,7 @@ steps:
       input: staged
       sql: "SELECT area, count(*) AS n FROM input GROUP BY area"
       name: agg
-";
+"#;
         let spec = PipelineSpec::from_yaml(yaml).unwrap();
         let lin = pipeline_lineage(&spec);
         assert_eq!(lin.len(), 1);
