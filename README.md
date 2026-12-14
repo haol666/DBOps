@@ -19,6 +19,8 @@ Rust 数据运维平台：用声明式 YAML 管道管理「文件数据的清洗
                   │        dbops-server (axum)         │
                   │  /healthz  /api/version            │
                   │  /api/pipelines  (YAML 提交即校验)  │
+                  │  /api/pipelines/{name}/trigger     │
+                  │  /api/runs[/{id}[/logs|/ws]]       │
                   └──────────────┬─────────────────────┘
                                  │ rusqlite
                   ┌──────────────▼─────────────────────┐
@@ -26,7 +28,8 @@ Rust 数据运维平台：用声明式 YAML 管道管理「文件数据的清洗
                   └────────────────────────────────────┘
 
 dbops-core（契约层，执行器只面向 trait 编程）
-  ├─ Source / Step / Sink   数据流三件套      M1 实装
+  ├─ Source / Step / Sink   数据流三件套      ✅ M1 实装（执行器 + 3 个内置组件）
+  ├─ cron 调度（UTC/分钟/幂等去重）            ✅ M1
   ├─ Engine                 执行后端可替换     M2 实装 duckdb_query
   └─ Porter                 外部格式进出口     仅预留：ktr 存量出现才实现，上限 30 组件
 ```
@@ -39,12 +42,49 @@ Registry 注册中心对应 NXIN 的责任链 Factory：新增组件 = 实现 tr
 cargo run --bin dbops
 # DBOPS_LISTEN=0.0.0.0:8000 DBOPS_DB=data/dbops.db cargo run --bin dbops
 
-# 提交一条管道（提交即解析校验）——或用任何方式把 examples/nytaxis.yaml 内容作为 spec_yaml 字段 POST
+# 提交一条管道（提交即解析校验）——或用任何方式把 examples/*.yaml 内容作为 spec_yaml 字段 POST
 curl -X POST localhost:8000/api/pipelines -H 'content-type: application/json' \
-  -d @<(python3 -c "import json;print(json.dumps({'spec_yaml':open('examples/nytaxis.yaml').read()}))")
+  -d @<(python3 -c "import json;print(json.dumps({'spec_yaml':open('examples/demo-m1.yaml').read()}))")
 
-curl localhost:8000/api/pipelines
+# 手动触发 → 返回 run_id
+curl -X POST localhost:8000/api/pipelines/demo-m1/trigger
+
+# 执行历史 / 单次详情 / 日志
+curl localhost:8000/api/runs
+curl localhost:8000/api/runs/1
+curl localhost:8000/api/runs/1/logs
+
+# WebSocket 实时日志流（JSON 每行一条，含单调 id；结束发 {"event":"run_closed"}）
+websocat ws://localhost:8000/api/runs/1/ws
 ```
+
+### cron 调度
+
+管道 spec 中的 `schedule.cron`（5 段、**UTC**、分钟粒度）：`enabled: true` 后下一拍（30s）生效，无需重启。
+幂等去重靠 `run(pipeline, scheduled_for)` 唯一索引——同一分钟不会重复触发，进程重启不会补跑停机期间的错过窗口（补跑有业务语义，应人工触发）。
+
+### API 一览
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | /healthz, /api/version | 健康检查、版本 |
+| POST | /api/pipelines | 提交/更新管道（YAML 提交即校验） |
+| GET | /api/pipelines, /api/pipelines/{name} | 列表、详情 |
+| POST | /api/pipelines/{name}/trigger | 手动触发，202 返回 run_id |
+| GET | /api/runs?pipeline=&limit= | 执行历史（倒序） |
+| GET | /api/runs/{id} | 单次详情（状态、耗时、产出数据集） |
+| GET | /api/runs/{id}/logs | 日志查询 |
+| GET | /api/runs/{id}/ws | WebSocket 实时日志（回放 + 实时，id 去重） |
+
+### 内置组件（M1 演示级）
+
+| kind | 类别 | 参数 |
+|---|---|---|
+| demo_source | Source | rows（行数）、sleep_ms（模拟耗时，验证日志流用） |
+| count_rows | Step | input（上游数据集名） |
+| print_sink | Sink | input |
+
+M2 将以同一 trait 契约加入 csv_load / parquet_write / duckdb_query / xlsx_export。
 
 > **部署注意**：SQLite 元数据库（`DBOPS_DB`）必须放在**本地文件系统**。SMB/NFS 等网络共享上 POSIX 文件锁不可靠，会报 `database is locked`（已在 QNAP SMB 挂载上实测复现）。管道产物数据目录（`DBOPS_DATA_DIR`）可放共享盘，元数据库不放。
 
@@ -53,7 +93,7 @@ curl localhost:8000/api/pipelines
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
 | M0 | 仓库骨架、trait 契约、YAML 管道模型与校验、axum + SQLite 元数据层、双架构 musl CI | ✅ |
-| M1 | 管道执行器（DAG 拓扑执行)、cron 调度、执行历史、WebSocket 实时日志 | |
+| M1 | 管道执行器（DAG 拓扑执行）、cron 调度（UTC/分钟/幂等去重）、执行历史、WebSocket 实时日志 | ✅ |
 | M2 | Polars/DuckDB 步骤集（csv_load / parquet_write / duckdb_query / xlsx_export），22.3GB 网约车数据集实测 | |
 | M3 | sqlparser-rs 血缘、最简前端 | |
 | M4 | 并入数字资产底座，任务结算包沉淀 | |

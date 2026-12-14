@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "DBOps 服务端：axum Web + SQLite 元数据层"
+description = "DBOps 服务端：axum Web + SQLite 元数据层 + 管道执行/调度/实时日志"
 
 [[bin]]
 name = "dbops"
@@ -13,13 +13,14 @@ path = "src/main.rs"
 [dependencies]
 dbops-core = { path = "../dbops-core" }
 
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["full"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 chrono = { version = "0.4", features = ["serde"] }
+cron = "0.12"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"

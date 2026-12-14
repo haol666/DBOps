@@ -1,0 +1,29 @@
+# M1 内置演示管道：用内置组件走通「触发 → 执行 → 历史 → 日志流」全链路
+# 提交后：curl -X POST localhost:8000/api/pipelines/demo-m1/trigger
+api_version: dbops/v1
+name: demo-m1
+
+description: M1 全链路演示（demo_source 生成 → count_rows 统计 → print_sink 出日志）
+
+schedule:
+  cron: "*/5 * * * *" # 每 5 分钟（UTC），演示用；enabled=false 时不调度
+  enabled: false
+
+steps:
+  - id: gen
+    kind: demo_source
+    description: 生成 20 行示例数据
+    params:
+      rows: 20
+
+  - id: cnt
+    kind: count_rows
+    depends_on: [gen]
+    params:
+      input: demo
+
+  - id: report
+    kind: print_sink
+    depends_on: [cnt]
+    params:
+      input: counted
