@@ -7,10 +7,14 @@
 //! 设计范围（M3）：覆盖项目的实际查询形态——SELECT ... FROM ... JOIN /
 //! 子查询 / COPY (SELECT..) TO / CTE。DDL 语义级推导（UDF 跨层传播）
 //! 暂不做，字段映射只到「直接投影/别名」级。
+//!
+//! sqlparser 0.62 API 要点：`TableWithJoins.relation`（非 table）、
+//! `TableFactor::Table { name, args: Option<TableFunctionArgs> }`、
+//! `Query.limit_clause`（limit/offset 合并）。
 
 use dbops_core::Result;
 use serde::{Deserialize, Serialize};
-use sqlparser::ast::{Query, SetExpr, Statement, TableFactor, TableWithJoins};
+use sqlparser::ast::{SetExpr, Statement, TableFactor, TableWithJoins};
 use sqlparser::dialect::DuckDbDialect;
 use sqlparser::parser::Parser;
 
@@ -21,7 +25,7 @@ pub struct Lineage {
     pub sources: Vec<String>,
     /// 目标（本地语境 = lineage 所属步骤产出）。
     pub target: Option<String>,
-    /// 字段映射：目标列 -> (来源表, 来源列)。ALL 表示 SELECT *。
+    /// 字段映射：目标列 -> (来源表, 来源列)。
     pub column_lineage: Vec<ColumnEdge>,
 }
 
@@ -59,14 +63,13 @@ pub fn analyze(sql: &str) -> Result<Lineage> {
     for stmt in &stmts {
         match stmt {
             Statement::Query(q) => {
-                let cols = walk_query(q, &mut ctx);
-                emit_edges(&cols, q, &mut ctx);
+                let cols = walk_body(&q.body, &mut ctx);
+                emit_edges(&cols, &mut ctx);
             }
             Statement::Copy { source, .. } => {
-                // COPY (SELECT ...) TO '...'：分析内层查询
-                if let sqlparser::ast::CopySource::Query(q) = source.as_ref() {
-                    let cols = walk_query(q, &mut ctx);
-                    emit_edges(&cols, q, &mut ctx);
+                if let sqlparser::ast::CopySource::Query(q) = source {
+                    let cols = walk_body(&q.body, &mut ctx);
+                    emit_edges(&cols, &mut ctx);
                 }
             }
             _ => continue,
@@ -81,155 +84,108 @@ pub fn analyze(sql: &str) -> Result<Lineage> {
 
 /// 投影列描述。
 struct Projected {
-    /// 输出列名。
     name: String,
-    /// 来源 (表, 列)；SELECT * 为 None。
+    /// 来源 (表, 列)；SELECT * / 无法解析为 None。
     origin: Option<(String, String)>,
 }
 
-fn walk_query(q: &Query, ctx: &mut Ctx) -> Vec<Projected> {
-    match q.body.as_ref() {
+fn walk_body(body: &SetExpr, ctx: &mut Ctx) -> Vec<Projected> {
+    match body {
         SetExpr::Select(sel) => {
-            // FROM 表
+            // FROM 表 + JOIN 表
             for t in &sel.from {
-                walk_table(&t.table, ctx);
-            }
-            // 逗号分隔的多个 from 项
-            for extra in sel.from.len()..0 {
-                let _ = extra;
+                walk_relation(t, ctx);
+                for j in &t.joins {
+                    walk_relation(&j.relation, ctx);
+                }
             }
             // 投影
             let mut cols = vec![];
             for item in &sel.projection {
+                use sqlparser::ast::SelectItem;
                 match item {
-                    sqlparser::ast::SelectItem::UnnamedExpr(e) => {
-                        cols.push(Projected {
-                            name: expr_name(e),
-                            origin: expr_origin(e),
-                        });
-                    }
-                    sqlparser::ast::SelectItem::ExprWithAlias { expr, alias } => {
-                        cols.push(Projected {
-                            name: alias.value.clone(),
-                            origin: expr_origin(expr),
-                        });
-                    }
-                    sqlparser::ast::SelectItem::Wildcard(_) => {
+                    SelectItem::UnnamedExpr(e) => cols.push(Projected {
+                        name: expr_name(e),
+                        origin: expr_origin(e),
+                    }),
+                    SelectItem::ExprWithAlias { expr, alias } => cols.push(Projected {
+                        name: alias.value.clone(),
+                        origin: expr_origin(expr),
+                    }),
+                    SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(_, _) => {
                         cols.push(Projected {
                             name: "*".into(),
                             origin: None,
-                        });
-                    }
-                    sqlparser::ast::SelectItem::QualifiedWildcard(_, _) => {
-                        cols.push(Projected {
-                            name: "*".into(),
-                            origin: None,
-                        });
+                        })
                     }
                 }
             }
             cols
         }
-        SetExpr::Query(inner) => walk_query(inner, ctx),
+        SetExpr::Query(inner) => walk_body(&inner.body, ctx),
         SetExpr::SetOperation { left, right, .. } => {
-            // UNION/EXCEPT：两边都收，投影取左
-            let mut cols = walk_setexpr(left, ctx);
-            let _ = walk_setexpr(right, ctx);
-            cols.drain(..)
-                .map(|c| Projected {
-                    name: c.name,
-                    origin: None,
-                })
-                .collect()
+            // UNION/EXCEPT：两侧都收集来源；投影沿用左侧名字
+            let cols = walk_body(left, ctx);
+            let _ = walk_body(right, ctx);
+            cols
         }
         _ => vec![],
     }
 }
 
-fn walk_setexpr(se: &SetExpr, ctx: &mut Ctx) -> Vec<Projected> {
-    match se {
-        SetExpr::Query(q) => walk_query(q, ctx),
-        SetExpr::Select(sel) => walk_query(
-            &Query {
-                with: None,
-                body: Box::new(SetExpr::Select(sel.clone())),
-                order_by: None,
-                limit: None,
-                limit_by: vec![],
-                offset: None,
-                fetch: None,
-                locks: vec![],
-                for_clause: None,
-                settings: None,
-                format_clause: None,
-            },
-            ctx,
-        ),
-        _ => vec![],
-    }
-}
-
-fn walk_table(t: &TableWithJoins, ctx: &mut Ctx) {
-    match &t.table {
-        TableFactor::Table { name, args, .. } => {
-            if let Some(args) = args {
-                // 函数表：read_parquet('path') 等——取首个字符串参数作为“表名”
-                if let Some(arg) = args.first() {
-                    if let sqlparser::ast::FunctionArg::Unnamed(
-                        sqlparser::ast::FunctionArgExpr::Expr(e),
-                    ) = arg
-                    {
-                        match e {
-                            sqlparser::ast::Expr::Value(
-                                sqlparser::ast::Value::SingleQuotedString(s),
-                            ) => ctx.push_source(s),
-                            sqlparser::ast::Expr::Identifier(id) => {
-                                ctx.push_source(&format!("{{}}{}", id.value))
-                            }
-                            _ => {
-                                ctx.push_source(&name.to_string());
-                            }
-                        }
-                    }
-                }
+fn walk_relation(t: &TableWithJoins, ctx: &mut Ctx) {
+    match &t.relation {
+        TableFactor::Table {
+            name,
+            args: Some(args),
+            ..
+        } => {
+            // 函数表：read_parquet('path') 等——取首个字符串字面量作为表名
+            if let Some(sqlparser::ast::FunctionArg::Unnamed(
+                sqlparser::ast::FunctionArgExpr::Expr(sqlparser::ast::Expr::Value(
+                    sqlparser::ast::Value::SingleQuotedString(s),
+                )),
+            )) = args.args.first()
+            {
+                ctx.push_source(s);
             } else {
                 ctx.push_source(&name.to_string());
             }
         }
+        TableFactor::Table {
+            name, args: None, ..
+        } => ctx.push_source(&name.to_string()),
         TableFactor::Derived { subquery, .. } => {
-            let _ = walk_query(subquery, ctx);
+            let _ = walk_body(&subquery.body, ctx);
         }
-        TableFactor::TableFunction { expr, .. } => {
-            // 兼容版本差异：部分版本 read_parquet(...) 是 TableFunction
-            let s = expr.to_string();
-            ctx.push_source(&s);
-        }
+        TableFactor::TableFunction { expr, .. } => ctx.push_source(&expr.to_string()),
         _ => {}
     }
 }
 
 fn expr_name(e: &sqlparser::ast::Expr) -> String {
+    use sqlparser::ast::Expr;
     match e {
-        sqlparser::ast::Expr::Identifier(i) => i.value.clone(),
-        sqlparser::ast::Expr::CompoundIdentifier(parts) => parts
+        Expr::Identifier(i) => i.value.clone(),
+        Expr::CompoundIdentifier(parts) => parts
             .iter()
             .map(|p| p.value.clone())
             .collect::<Vec<_>>()
             .join("."),
-        sqlparser::ast::Expr::Function(f) => f.name.to_string(),
-        sqlparser::ast::Expr::Cast { .. } => "cast".into(),
+        Expr::Function(f) => f.name.to_string(),
         _ => "expr".into(),
     }
 }
 
 fn expr_origin(e: &sqlparser::ast::Expr) -> Option<(String, String)> {
+    use sqlparser::ast::Expr;
     match e {
-        sqlparser::ast::Expr::Identifier(i) => Some(("*".into(), i.value.clone())),
-        sqlparser::ast::Expr::CompoundIdentifier(parts) if parts.len() >= 2 => Some((
+        Expr::Identifier(i) => Some(("*".into(), i.value.clone())),
+        Expr::CompoundIdentifier(parts) if parts.len() >= 2 => Some((
             parts[parts.len() - 2].value.clone(),
             parts[parts.len() - 1].value.clone(),
         )),
-        sqlparser::ast::Expr::Function(f) => {
+        Expr::Function(f) => {
             // count(x) 等聚合：追溯到内部列
             for arg in &f.args {
                 if let sqlparser::ast::FunctionArg::Unnamed(
@@ -245,10 +201,9 @@ fn expr_origin(e: &sqlparser::ast::Expr) -> Option<(String, String)> {
     }
 }
 
-fn emit_edges(cols: &[Projected], _q: &Query, ctx: &mut Ctx) {
+fn emit_edges(cols: &[Projected], ctx: &mut Ctx) {
     for c in cols {
         if let Some((table, column)) = &c.origin {
-            // 表限定名还原：去掉 "t.col" 中 t 是别名的情况——保守策略：全表候选
             let tables: Vec<String> = if table == "*" {
                 ctx.sources.clone()
             } else {
@@ -271,9 +226,11 @@ mod tests {
 
     #[test]
     fn basic_select_from_parquet() {
-        let l = analyze("SELECT dt, area, count(*) AS orders FROM read_parquet('/lake/orders/*.parquet') GROUP BY dt, area").unwrap();
+        let l = analyze(
+            "SELECT dt, area, count(*) AS orders FROM read_parquet('/lake/orders/*.parquet') GROUP BY dt, area",
+        )
+        .unwrap();
         assert_eq!(l.sources, vec!["/lake/orders/*.parquet"]);
-        // count(*) 有别名 orders；dt/area 直接投影
         let names: Vec<&str> = l
             .column_lineage
             .iter()
@@ -286,8 +243,8 @@ mod tests {
 
     #[test]
     fn copy_to_form() {
-        // duckdb_query 组件实际下发的形态
-        let sql = "COPY (SELECT area, sum(orders) AS total FROM input GROUP BY area) TO '/out/a.parquet' (FORMAT PARQUET);";
+        let sql =
+            "COPY (SELECT area, sum(orders) AS total FROM input GROUP BY area) TO '/out/a.parquet' (FORMAT PARQUET);";
         let l = analyze(sql).unwrap();
         assert_eq!(l.sources, vec!["input"]);
         assert!(l.column_lineage.iter().any(|e| e.target_column == "total"));
@@ -311,6 +268,14 @@ mod tests {
             .column_lineage
             .iter()
             .any(|e| e.target_column == "name" && e.source_column == "name"));
+    }
+
+    #[test]
+    fn union_collects_both_sides() {
+        let sql = "SELECT id FROM a UNION ALL SELECT id FROM b";
+        let l = analyze(sql).unwrap();
+        assert!(l.sources.contains(&"a".to_string()));
+        assert!(l.sources.contains(&"b".to_string()));
     }
 
     #[test]
