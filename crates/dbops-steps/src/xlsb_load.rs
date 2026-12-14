@@ -170,7 +170,8 @@ impl XlsbLoad {
             .with_compression(ParquetCompression::Zstd(None))
             .finish(&mut df)
             .map_err(|e| Error::Exec(format!("写 parquet {}: {e}", out.display())))?;
-        Ok((out, nrows, common::file_size(&out)))
+        let out_bytes = common::file_size(&out);
+        Ok((out, nrows, out_bytes))
     }
 }
 

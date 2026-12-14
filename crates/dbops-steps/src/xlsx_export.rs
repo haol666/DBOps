@@ -67,7 +67,7 @@ impl Sink for XlsxExport {
         };
 
         let t = std::time::Instant::now();
-        let mut df = scan_any(&input.path, input.format.clone())?
+        let df = scan_any(&input.path, input.format.clone())?
             .limit(max_rows as u32)
             .collect()
             .map_err(|e| Error::Exec(format!("xlsx_export 读取: {e}")))?;
