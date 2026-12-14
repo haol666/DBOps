@@ -21,13 +21,96 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/api/version", get(version))
         .route("/api/pipelines", post(save_pipeline).get(list_pipelines))
+        .route("/api/pipelines/validate", post(validate_pipeline))
         .route("/api/pipelines/{name}", get(get_pipeline))
         .route("/api/pipelines/{name}/trigger", post(trigger_pipeline))
+        .route("/api/pipelines/{name}/lineage", get(pipeline_lineage_route))
         .route("/api/runs", get(list_runs))
         .route("/api/runs/{id}", get(get_run))
         .route("/api/runs/{id}/logs", get(get_run_logs))
         .route("/api/runs/{id}/ws", get(run_ws))
+        // 内嵌前端（M3）：单文件 HTML，零构建
+        .route("/", get(index))
+        .fallback(get(static_asset))
         .with_state(state)
+}
+
+/// 内嵌前端首页。
+async fn index() -> impl IntoResponse {
+    serve_asset("index.html")
+}
+
+/// 静态资源（目前只有这一个 html；未来拆分时按需扩展）。
+async fn static_asset(uri: axum::http::Uri) -> impl IntoResponse {
+    let path = uri.path().trim_start_matches('/');
+    let path = if path.is_empty() { "index.html" } else { path };
+    serve_asset(path)
+}
+
+fn serve_asset(path: &str) -> axum::response::Response {
+    use axum::http::{header, StatusCode};
+    match crate::assets::ASSETS.get(path) {
+        Some(data) => {
+            let mime = match path.rsplit('.').next() {
+                Some("html") => "text/html; charset=utf-8",
+                Some("js") => "application/javascript",
+                Some("css") => "text/css",
+                Some("svg") => "image/svg+xml",
+                _ => "application/octet-stream",
+            };
+            ([(header::CONTENT_TYPE, mime)], data).into_response()
+        }
+        None => (StatusCode::NOT_FOUND, "not found").into_response(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// M3：验证器与血缘
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct ValidateReq {
+    spec_yaml: String,
+    #[serde(default)]
+    check_paths: bool,
+}
+
+async fn validate_pipeline(
+    State(state): State<AppState>,
+    Json(req): Json<ValidateReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let spec = PipelineSpec::from_yaml(&req.spec_yaml).map_err(|e| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("invalid pipeline spec: {e}"),
+        )
+    })?;
+    let issues = crate::validate::validate(&state, &spec, req.check_paths);
+    let ok = issues
+        .iter()
+        .all(|i| i.level != crate::validate::Level::Error);
+    Ok(Json(json!({ "valid": ok, "issues": issues })))
+}
+
+async fn pipeline_lineage_route(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let conn = state.db.lock().expect("db mutex poisoned");
+    let row = db::get_pipeline(&conn, &name)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("get: {e}")))?;
+    let Some(r) = row else {
+        return Err((StatusCode::NOT_FOUND, format!("pipeline {name} not found")));
+    };
+    let spec = PipelineSpec::from_yaml(&r.spec_yaml).map_err(|e| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("stored spec invalid: {e}"),
+        )
+    })?;
+    drop(conn);
+    let lineage = crate::validate::pipeline_lineage(&spec);
+    Ok(Json(json!({ "pipeline": name, "steps": lineage })))
 }
 
 async fn healthz() -> impl IntoResponse {

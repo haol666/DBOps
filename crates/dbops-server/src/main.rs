@@ -2,7 +2,9 @@
 //!
 //! M0：配置加载 → SQLite 元数据库初始化 → axum 服务 + 优雅停机
 //! M1：启动 cron 调度器（每 30 秒重读启用中的 schedule）
+//! M3：内嵌 Web 前端（rust-embed）+ 验证器/血缘模块
 
+mod assets;
 mod components;
 mod config;
 mod db;
@@ -10,6 +12,7 @@ mod routes;
 mod runtime;
 mod scheduler;
 mod state;
+mod validate;
 
 use anyhow::{Context, Result};
 use state::AppState;

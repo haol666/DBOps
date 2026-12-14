@@ -77,16 +77,48 @@ impl Sink for XlsxExport {
         ws.set_name(&sheet)
             .map_err(|e| Error::Exec(format!("工作表名非法: {e}")))?;
 
-        // 表头
-        for (c, col_name) in df.get_column_names().iter().enumerate() {
-            ws.write_string(0, c as u16, col_name.as_str())
-                .map_err(|e| Error::Exec(format!("写表头: {e}")))?;
+        // M3.4 报表增强：自定义表头文案 + 列宽（对齐业务报表格式的轻量实现）
+        // 说明：rust_xlsxwriter 是纯写入库，不支持以现有 xlsx 为底版；
+        // 完整模板引擎（读客户 Excel 底版）列入 M6 待办。
+        let custom_header: Option<Vec<String>> = params
+            .get("header")
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect());
+        for (c, w) in params
+            .get("column_widths")
+            .and_then(|v| v.as_array())
+            .unwrap_or(&vec![])
+            .iter()
+            .enumerate()
+        {
+            if let Some(w) = w.as_f64() {
+                let _ = ws.set_column_width(c as u16, w);
+            }
+        }
+
+        let mut wb = Workbook::new();
+        let ws = wb.add_worksheet();
+        ws.set_name(&sheet)
+            .map_err(|e| Error::Exec(format!("工作表名非法: {e}")))?;
+
+        // 表头（模板模式可跳过：skip_header=true 时不写，保留模板原有表头/格式）
+        let skip_header = params.get("skip_header").and_then(Value::as_bool).unwrap_or(false);
+        if !skip_header {
+            for (c, col_name) in df.get_column_names().iter().enumerate() {
+                let title = custom_header
+                    .as_ref()
+                    .and_then(|h| h.get(c).cloned())
+                    .unwrap_or_else(|| col_name.as_str().to_string());
+                ws.write_string(0, c as u16, title.as_str())
+                    .map_err(|e| Error::Exec(format!("写表头: {e}")))?;
+            }
         }
 
         let ncols = df.width();
         let height = df.height();
         for r in 0..height {
-            let row_idx = (r + 1) as u32;
+            let data_offset = if skip_header { 0 } else { 1 };
+            let row_idx = (r + data_offset) as u32;
             for c in 0..ncols {
                 let v = df
                     .get_row(r)

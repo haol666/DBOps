@@ -13,6 +13,8 @@ path = "src/main.rs"
 [dependencies]
 dbops-core = { path = "../dbops-core" }
 dbops-steps = { path = "../dbops-steps" }
+dbops-lineage = { path = "../dbops-lineage" }
+rust-embed = "8"
 
 axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["full"] }

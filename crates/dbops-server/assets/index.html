@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DBOps</title>
+<style>
+:root { --ink:#1a1a1a; --sub:#6b6b6b; --line:#e2e2e2; --bg:#fafafa; --accent:#0a7d4f; --err:#c0392b; --warn:#b9770e; }
+* { box-sizing:border-box; margin:0; padding:0; }
+body { font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif; color:var(--ink); background:var(--bg); }
+header { display:flex; align-items:baseline; gap:12px; padding:14px 20px; background:#fff; border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
+header h1 { font-size:18px; }
+header .ver { color:var(--sub); font-size:12px; }
+main { max-width:1100px; margin:0 auto; padding:20px; }
+nav { display:flex; gap:4px; margin-bottom:16px; flex-wrap:wrap; }
+nav button { border:1px solid var(--line); background:#fff; padding:6px 14px; border-radius:6px; cursor:pointer; font-size:13px; }
+nav button.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+.card { background:#fff; border:1px solid var(--line); border-radius:8px; padding:16px; margin-bottom:14px; }
+table { width:100%; border-collapse:collapse; font-size:13px; }
+th,td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); white-space:nowrap; }
+th { color:var(--sub); font-weight:500; font-size:12px; }
+.badge { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; }
+.badge.succeeded { background:#e7f4ec; color:var(--accent); }
+.badge.failed { background:#fdecea; color:var(--err); }
+.badge.running,.badge.queued { background:#fef5e7; color:var(--warn); }
+.badge.error { background:#fdecea; color:var(--err); }
+.badge.warning { background:#fef5e7; color:var(--warn); }
+button.act { background:var(--accent); border:none; color:#fff; padding:5px 12px; border-radius:6px; cursor:pointer; font-size:12px; }
+button.act:disabled { background:#bbb; }
+pre { background:#111; color:#d4d4d4; padding:14px; border-radius:8px; font-size:12px; overflow:auto; max-height:420px; line-height:1.5; }
+.log-error { color:#ff7b72; } .log-warn { color:#e3b341; }
+.tabs textarea { width:100%; height:180px; font:12px/1.5 ui-monospace,monospace; border:1px solid var(--line); border-radius:6px; padding:10px; }
+.row { display:flex; gap:8px; margin:10px 0; flex-wrap:wrap; align-items:center; }
+.muted { color:var(--sub); font-size:12px; }
+.issue { padding:6px 10px; border-left:3px solid var(--line); margin:6px 0; background:#fafafa; font-size:13px; }
+.issue.error { border-color:var(--err); } .issue.warning { border-color:var(--warn); }
+.lin-edge { display:inline-block; background:#f0f7f3; border:1px solid #cfe5da; border-radius:6px; padding:2px 8px; margin:2px; font-size:12px; }
+details summary { cursor:pointer; color:var(--accent); }
+@media (max-width:640px){ main{padding:12px} th,td{padding:6px 6px} }
+</style>
+</head>
+<body>
+<header>
+  <h1>DBOps</h1>
+  <span class="ver" id="ver"></span>
+  <span style="flex:1"></span>
+  <span class="muted" id="clock"></span>
+</header>
+<main>
+  <nav>
+    <button data-v="pipes" class="on">管道</button>
+    <button data-v="new">新建/验证</button>
+    <button data-v="runs">执行历史</button>
+    <button data-v="logs" style="display:none" id="nav-logs">日志流</button>
+  </nav>
+
+  <section id="v-pipes"><div class="card"><table id="pipe-tbl"><thead>
+    <tr><th>名称</th><th>版本</th><th>更新时间</th><th style="width:220px">操作</th></tr>
+  </thead><tbody></tbody></table></div></section>
+
+  <section id="v-new" style="display:none">
+    <div class="card">
+      <div class="row"><textarea id="spec-yaml" placeholder="api_version: dbops/v1&#10;name: my-pipeline&#10;steps: ..."></textarea></div>
+      <div class="row">
+        <button class="act" onclick="doValidate()">验证（dry-run）</button>
+        <button class="act" onclick="doSave()">保存</button>
+        <label class="muted"><input type="checkbox" id="chk-paths"> 检查文件路径</label>
+      </div>
+      <div id="val-out"></div>
+    </div>
+  </section>
+
+  <section id="v-runs" style="display:none"><div class="card"><table id="run-tbl"><thead>
+    <tr><th>ID</th><th>管道</th><th>状态</th><th>触发</th><th>开始</th><th>耗时/输出</th><th>日志</th></tr>
+  </thead><tbody></tbody></table></div></section>
+
+  <section id="v-logs" style="display:none">
+    <div class="card">
+      <div class="row"><strong id="log-title"></strong><span style="flex:1"></span><span class="badge succeeded" id="log-status"></span></div>
+      <pre id="log-box">（等待连接…）</pre>
+    </div>
+    <div class="card" id="lineage-card" style="display:none">
+      <strong>血缘（duckdb_query 步骤）</strong>
+      <div id="lineage-box" style="margin-top:8px"></div>
+    </div>
+  </section>
+</main>
+<script>
+const $=s=>document.querySelector(s), $$=s=>document.querySelectorAll(s);
+let curRun=null, ws=null;
+
+async function api(p,opt){ const r=await fetch(p,opt); if(!r.ok) throw new Error((await r.json().error)||r.status); return r.json(); }
+
+// --- 视图切换 ---
+$$('nav button').forEach(b=>b.onclick=()=>{
+  $$('nav button').forEach(x=>x.classList.remove('on')); b.classList.add('on');
+  ['pipes','new','runs','logs'].forEach(v=>$('#v-'+v).style.display = b.dataset.v===v?'':'none');
+  if(b.dataset.v==='pipes') loadPipes();
+  if(b.dataset.v==='runs') loadRuns();
+});
+function showView(v){ $(`nav button[data-v=${v}]`).click(); }
+
+// --- 管道 ---
+async function loadPipes(){
+  const d=await api('/api/pipelines');
+  const tb=$('#pipe-tbl tbody'); tb.innerHTML='';
+  for(const p of d.items){
+    const tr=document.createElement('tr');
+    tr.innerHTML=`<td>${p.name}</td><td>v${p.version}</td><td>${p.updated_at.slice(0,19)}</td>
+    <td><button class="act" onclick="trigger('${p.name}')">触发</button>
+    <button class="act" style="background:#555" onclick="showLineage('${p.name}')">血缘</button></td>`;
+    tb.appendChild(tr);
+  }
+  if(!d.items.length) tb.innerHTML='<tr><td colspan=4 class="muted">暂无管道——去「新建/验证」提交第一条</td></tr>';
+}
+async function trigger(name){
+  const d=await api(`/api/pipelines/${name}/trigger`,{method:'POST'});
+  showLogs(d.run_id, name);
+}
+
+// --- 新建/验证 ---
+async function doValidate(){
+  const out=$('#val-out'); out.innerHTML='<span class="muted">检查中…</span>';
+  const d=await api('/api/pipelines/validate',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({spec_yaml:$('#spec-yaml').value, check_paths:$('#chk-paths').checked})});
+  out.innerHTML = d.valid?'<div class="issue" style="border-color:var(--accent)">✅ 验证通过，无错误</div>':'';
+  for(const i of d.issues){
+    out.innerHTML+=`<div class="issue ${i.level}">${i.level==='error'?'❌':'⚠️'} [${i.step_id||'全局'}] ${i.message}</div>`;
+  }
+}
+async function doSave(){
+  try{
+    const d=await api('/api/pipelines',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({spec_yaml:$('#spec-yaml').value})});
+    alert(`已保存 ${d.name} v${d.version}`); loadPipes(); showView('pipes');
+  }catch(e){ alert('保存失败：'+e.message); }
+}
+
+// --- 执行历史 ---
+async function loadRuns(){
+  const d=await api('/api/runs?limit=100');
+  const tb=$('#run-tbl tbody'); tb.innerHTML='';
+  for(const r of d.items.reverse()){
+    const tr=document.createElement('tr');
+    const ms=r.finished_at&&r.started_at?((new Date(r.finished_at))-(new Date(r.started_at)))/1000:null;
+    tr.innerHTML=`<td>${r.id}</td><td>${r.pipeline_name}</td>
+      <td><span class="badge ${r.status}">${r.status}</span></td>
+      <td>${r.trigger_kind}</td><td>${r.started_at?r.started_at.slice(11,19):''}</td>
+      <td>${ms!=null?ms.toFixed(1)+'s':''}</td>
+      <td><button class="act" onclick="showLogs(${r.id},'${r.pipeline_name}')">日志</button></td>`;
+    tb.appendChild(tr);
+  }
+  if(!d.items.length) tb.innerHTML='<tr><td colspan=7 class="muted">暂无执行</td></tr>';
+}
+
+// --- 日志流（WS） ---
+function showLogs(runId, name){
+  curRun=runId; showView('logs');
+  $('#nav-logs').style.display='';
+  $('#log-title').textContent=`Run #${runId} · ${name}`;
+  $('#log-status').textContent='…'; $('#log-status').className='badge running';
+  const box=$('#log-box'); box.textContent='';
+  if(ws) ws.close();
+  const proto=location.protocol==='https:'?'wss':'ws';
+  ws=new WebSocket(`${proto}://${location.host}/api/runs/${runId}/ws`);
+  ws.onmessage=ev=>{
+    let d; try{ d=JSON.parse(ev.data) }catch{ return }
+    if(d.event==='run_closed'){ pollStatus(); return; }
+    const line=document.createElement('div');
+    line.className = d.level==='error'?'log-error':(d.level==='warn'?'log-warn':'');
+    line.textContent=`[${d.ts.slice(11,19)}] ${d.message}`;
+    box.appendChild(line); box.scrollTop=box.scrollHeight;
+  };
+  ws.onclose=()=>{ pollStatus(); };
+  pollStatus();
+}
+async function pollStatus(){
+  if(!curRun) return;
+  const d=await api(`/api/runs/${curRun}`);
+  $('#log-status').textContent=d.status; $('#log-status').className='badge '+d.status;
+  if(d.status==='succeeded'||d.status==='failed'){ loadLineage(d.pipeline_name); }
+}
+async function showLineage(name){
+  showView('logs'); $('#nav-logs').style.display='';
+  $('#log-title').textContent=`${name} · 血缘`;
+  $('#log-status').style.display='none';
+  $('#log-box').style.display='none';
+  loadLineage(name);
+}
+async function loadLineage(name){
+  const card=$('#lineage-card'), box=$('#lineage-box');
+  try{
+    const d=await api(`/api/pipelines/${name}/lineage`);
+    card.style.display=''; box.innerHTML='';
+    if(!d.steps.length){ box.innerHTML='<span class="muted">无 duckdb_query 步骤（无 SQL 血缘）</span>'; return; }
+    for(const s of d.steps){
+      const det=document.createElement('details'); det.open=true;
+      const srcs=(s.sources||[]).map(x=>`<span class="lin-edge">📄 ${x}</span>`).join(' ');
+      const cols=(s.columns||[]).map(c=>`<span class="lin-edge">${c.source_table}.${c.source_column} → <b>${c.target_column}</b></span>`).join(' ');
+      det.innerHTML=`<summary>步骤 ${s.step_id}${s.error?`（解析失败：${s.error}）`:''}</summary>
+        <div style="margin:6px 0">${srcs}</div><div>${cols}</div>`;
+      box.appendChild(det);
+    }
+  }catch(e){ box.innerHTML=`<span class="muted">${e.message}</span>`; }
+}
+
+// --- 启动 ---
+(async()=>{
+  try{
+    const v=await api('/api/version');
+    $('#ver').textContent=`v${v.version} · api ${v.api_version}`;
+  }catch{}
+  setInterval(()=>$('#clock').textContent=new Date().toLocaleTimeString(),1000);
+  loadPipes();
+  setInterval(()=>{ if($('#v-runs').style.display!=='none') loadRuns(); },5000);
+})();
+</script>
+</body>
+</html>

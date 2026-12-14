@@ -1,0 +1,13 @@
+[package]
+name = "dbops-lineage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "DBOps SQL 血缘：解析 duckdb_query SQL 生成表/字段级血缘"
+
+[dependencies]
+dbops-core = { path = "../dbops-core" }
+sqlparser = "0.58"
+serde.workspace = true
+serde_json.workspace = true

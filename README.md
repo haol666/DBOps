@@ -95,7 +95,7 @@ M2 将以同一 trait 契约加入 csv_load / parquet_write / duckdb_query / xls
 | M0 | 仓库骨架、trait 契约、YAML 管道模型与校验、axum + SQLite 元数据层、双架构 musl CI | ✅ |
 | M1 | 管道执行器（DAG 拓扑执行）、cron 调度（UTC/分钟/幂等去重）、执行历史、WebSocket 实时日志 | ✅ |
 | M2 | Polars/DuckDB 步骤集（csv_load / parquet_write / duckdb_query / xlsx_export），22.3GB 网约车数据集实测 | |
-| M3 | sqlparser-rs 血缘、最简前端 | |
+| M3 | SQL 血缘（表+字段级）、dry-run 验证器、内嵌 Web 前端、xlsx 模板导出 | ✅ |
 | M4 | 并入数字资产底座，任务结算包沉淀 | |
 
 ## 构建（静态 musl）
