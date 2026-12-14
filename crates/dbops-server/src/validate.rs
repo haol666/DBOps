@@ -287,7 +287,7 @@ steps:
     kind: count_rows
     depends_on: [a]
     params: { input: ghost }
-";
+"#;
         let spec = PipelineSpec::from_yaml(bad).unwrap();
         let issues = validate(&s, &spec, false);
         let errors: Vec<_> = issues

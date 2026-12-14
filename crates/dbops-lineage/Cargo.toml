@@ -8,6 +8,6 @@ description = "DBOps SQL 血缘：解析 duckdb_query SQL 生成表/字段级血
 
 [dependencies]
 dbops-core = { path = "../dbops-core" }
-sqlparser = "0.58"
+sqlparser = "0.62"
 serde.workspace = true
 serde_json.workspace = true
