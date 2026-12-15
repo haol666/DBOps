@@ -186,11 +186,11 @@ fn expr_name(e: &sqlparser::ast::Expr) -> String {
     use sqlparser::ast::Expr;
     match e {
         Expr::Identifier(i) => i.value.clone(),
+        // SQL 语义：SELECT a.dt 的输出列名是 "dt"（取最后一段）
         Expr::CompoundIdentifier(parts) => parts
-            .iter()
+            .last()
             .map(|p| p.value.clone())
-            .collect::<Vec<_>>()
-            .join("."),
+            .unwrap_or_else(|| "expr".into()),
         Expr::Function(f) => f.name.to_string(),
         _ => "expr".into(),
     }
@@ -208,11 +208,16 @@ fn expr_origin(e: &sqlparser::ast::Expr) -> Option<(String, String)> {
             // count(x) 等聚合：追溯到内部列（args 是 FunctionArguments enum）
             if let sqlparser::ast::FunctionArguments::List(list) = &f.args {
                 for arg in &list.args {
-                    if let sqlparser::ast::FunctionArg::Unnamed(
-                        sqlparser::ast::FunctionArgExpr::Expr(inner),
-                    ) = arg
-                    {
-                        return expr_origin(inner);
+                    match arg {
+                        sqlparser::ast::FunctionArg::Unnamed(
+                            sqlparser::ast::FunctionArgExpr::Expr(inner),
+                        ) => return expr_origin(inner),
+                        // count(*)：聚合自全部列，来源列记为 "*"，
+                        // emit_edges 会把 "*" 表展开到所有源表
+                        sqlparser::ast::FunctionArg::Unnamed(
+                            sqlparser::ast::FunctionArgExpr::Wildcard,
+                        ) => return Some(("*".into(), "*".into())),
+                        _ => {}
                     }
                 }
             }
