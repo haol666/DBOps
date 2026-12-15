@@ -200,7 +200,7 @@ pub fn validate(state: &AppState, spec: &PipelineSpec, check_paths: bool) -> Vec
 /// 产出名解析：params.name 优先，其次组件自身的静态声明（Source/Step 都有 output_name），
 /// 都为 None 时由调用方回退到通用默认名。
 fn static_output_name(
-    src: Option<&(dyn dbops_core::Source)>,
+    src: Option<&dyn dbops_core::Source>,
     params: &serde_json::Value,
 ) -> Option<String> {
     if let Some(n) = params.get("name").and_then(|v| v.as_str()) {
@@ -211,7 +211,7 @@ fn static_output_name(
 
 /// Step 版本的产出名解析。
 fn static_step_output_name(
-    step: Option<&(dyn dbops_core::Step)>,
+    step: Option<&dyn dbops_core::Step>,
     params: &serde_json::Value,
 ) -> Option<String> {
     if let Some(n) = params.get("name").and_then(|v| v.as_str()) {
