@@ -84,9 +84,26 @@ websocat ws://localhost:8000/api/runs/1/ws
 | count_rows | Step | input（上游数据集名） |
 | print_sink | Sink | input |
 
-M2 将以同一 trait 契约加入 csv_load / parquet_write / duckdb_query / xlsx_export。
+M2 起已并入同一 trait 契约的 csv_load / xlsb_load / parquet_write / duckdb_query / xlsx_export（见 `crates/dbops-steps`）。
 
 > **部署注意**：SQLite 元数据库（`DBOPS_DB`）必须放在**本地文件系统**。SMB/NFS 等网络共享上 POSIX 文件锁不可靠，会报 `database is locked`（已在 QNAP SMB 挂载上实测复现）。管道产物数据目录（`DBOPS_DATA_DIR`）可放共享盘，元数据库不放。
+
+## 部署
+
+单二进制静态交付（musl 全静态），一键脚本自动完成下载校验 / systemd 注册 / 健康检查：
+
+```bash
+# 系统级（root）：装到 /opt/dbops，数据 /var/lib/dbops，监听 127.0.0.1:8000
+sudo bash deploy/install.sh
+
+# 用户级（普通用户，无需 sudo）
+bash deploy/install.sh
+
+# 离线/内网安装
+sudo bash deploy/install.sh --local-tarball ./dbops-x86_64-unknown-linux-musl.tar.gz
+```
+
+完整说明（配置项、升级/回滚、安全建议、国内镜像下载、故障排查）见 **[docs/DEPLOY.md](docs/DEPLOY.md)**。
 
 ## 路线图
 
@@ -94,9 +111,9 @@ M2 将以同一 trait 契约加入 csv_load / parquet_write / duckdb_query / xls
 |---|---|---|
 | M0 | 仓库骨架、trait 契约、YAML 管道模型与校验、axum + SQLite 元数据层、双架构 musl CI | ✅ |
 | M1 | 管道执行器（DAG 拓扑执行）、cron 调度（UTC/分钟/幂等去重）、执行历史、WebSocket 实时日志 | ✅ |
-| M2 | Polars/DuckDB 步骤集（csv_load / parquet_write / duckdb_query / xlsx_export），22.3GB 网约车数据集实测 | |
+| M2 | Polars/DuckDB 步骤集（csv_load / parquet_write / duckdb_query / xlsx_export），22.3GB 网约车数据集实测 | ✅ |
 | M3 | SQL 血缘（表+字段级）、dry-run 验证器、内嵌 Web 前端、xlsx 模板导出 | ✅ |
-| M4 | 并入数字资产底座，任务结算包沉淀 | |
+| M4 | 交付化：部署套件（install.sh / systemd / 部署文档）→ 全量数据入湖 → 六耳 aarch64 实机验证 → 并入数字资产底座 | 🚧 |
 
 ## 构建（静态 musl）
 
@@ -106,6 +123,12 @@ cross build --release --target aarch64-unknown-linux-musl
 ```
 
 推送到 `main` 自动触发 CI（fmt / clippy / test + 双架构静态构建产物）；打 `v*` 标签自动发布 Release。
+
+发布件下载慢时可用镜像加速（实测 `ghfast.top` 约 20 倍）：
+
+```bash
+curl -L -O https://ghfast.top/https://github.com/haol666/DBOps/releases/download/<tag>/<asset>
+```
 
 ## License
 

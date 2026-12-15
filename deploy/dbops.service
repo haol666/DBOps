@@ -1,0 +1,31 @@
+# DBOps 系统级 systemd 单元（手动安装用）
+# 自动安装请直接用 deploy/install.sh，它会按参数生成同类单元。
+#
+# 安装：
+#   sudo cp deploy/dbops.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now dbops
+#
+# 前置：/opt/dbops/dbops 已就位；/var/lib/dbops 属于 dbops 用户
+
+[Unit]
+Description=DBOps 数据运维平台
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dbops
+Group=dbops
+WorkingDirectory=/var/lib/dbops
+Environment=DBOPS_LISTEN=127.0.0.1:8000
+Environment=DBOPS_DB=/var/lib/dbops/dbops.db
+Environment=DBOPS_DATA_DIR=/var/lib/dbops/data
+# duckdb_query 步骤需要；未安装 DuckDB CLI 时保持默认（从 PATH 查找）
+# Environment=DUCKDB_BIN=/usr/local/bin/duckdb
+ExecStart=/opt/dbops/dbops
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
