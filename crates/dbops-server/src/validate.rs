@@ -67,13 +67,9 @@ pub fn validate(state: &AppState, spec: &PipelineSpec, check_paths: bool) -> Vec
 
         // 组件类型推断 + 数据集引用
         if reg.source(&st.kind).is_ok() {
-            // Source：产出（名字取决于参数，静态用 name 参数或 kind）
-            let ds_name = st
-                .params
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("staged")
-                .to_string();
+            // Source：产出名真相在组件内部（params.name → 组件静态声明 → 回退）
+            let ds_name = static_output_name(reg.source(&st.kind).ok().as_deref(), &st.params)
+                .unwrap_or_else(|| "staged".into());
             produced.push(ds_name);
             produced.push(st.id.clone());
 
@@ -140,12 +136,8 @@ pub fn validate(state: &AppState, spec: &PipelineSpec, check_paths: bool) -> Vec
                     }
                 }
             }
-            let out_name = st
-                .params
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("query")
-                .to_string();
+            let out_name = static_step_output_name(reg.step(&st.kind).ok().as_deref(), &st.params)
+                .unwrap_or_else(|| "query".into());
             produced.push(out_name);
             produced.push(st.id.clone());
         } else if reg.sink(&st.kind).is_ok() {
@@ -203,6 +195,29 @@ pub fn validate(state: &AppState, spec: &PipelineSpec, check_paths: bool) -> Vec
     }
 
     issues
+}
+
+/// 产出名解析：params.name 优先，其次组件自身的静态声明（Source/Step 都有 output_name），
+/// 都为 None 时由调用方回退到通用默认名。
+fn static_output_name(
+    src: Option<&(dyn dbops_core::Source)>,
+    params: &serde_json::Value,
+) -> Option<String> {
+    if let Some(n) = params.get("name").and_then(|v| v.as_str()) {
+        return Some(n.to_string());
+    }
+    src.and_then(|c| c.output_name(params))
+}
+
+/// Step 版本的产出名解析。
+fn static_step_output_name(
+    step: Option<&(dyn dbops_core::Step)>,
+    params: &serde_json::Value,
+) -> Option<String> {
+    if let Some(n) = params.get("name").and_then(|v| v.as_str()) {
+        return Some(n.to_string());
+    }
+    step.and_then(|c| c.output_name(params))
 }
 
 /// 血缘聚合：对管道内全部 duckdb_query 步骤解析，按管道视角返回。

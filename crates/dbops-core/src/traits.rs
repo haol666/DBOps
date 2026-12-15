@@ -42,6 +42,12 @@ pub trait Source: Send + Sync {
     /// 组件注册名，与 YAML steps[].kind 对应。
     fn kind(&self) -> &'static str;
     fn discover(&self, ctx: &dyn RunContext, params: &Value) -> Result<Dataset>;
+    /// 静态推演：给定参数下将产出的数据集名（验证器/血缘用）。
+    /// 默认 None = 无法静态确定；有 `params.name` 的组件无需实现。
+    fn output_name(&self, params: &Value) -> Option<String> {
+        let _ = params;
+        None
+    }
 }
 
 /// 处理步骤组件：读入零或多个上游工件，产出一个新工件。
@@ -50,6 +56,12 @@ pub trait Step: Send + Sync {
     /// 声明依赖的上游数据集名（不含经 depends_on 已静态声明的部分）。
     fn inputs(&self, ctx: &dyn RunContext, params: &Value) -> Vec<String>;
     fn run(&self, ctx: &dyn RunContext, upstream: &[Dataset], params: &Value) -> Result<Dataset>;
+    /// 静态推演：给定参数下将产出的数据集名（验证器/血缘用）。
+    /// 默认 None = 无法静态确定；有 `params.name` 的组件无需实现。
+    fn output_name(&self, params: &Value) -> Option<String> {
+        let _ = params;
+        None
+    }
 }
 
 /// 数据出口组件（parquet_write、xlsx_export 等）。

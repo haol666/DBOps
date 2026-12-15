@@ -34,11 +34,21 @@ impl DemoSource {
     fn sleep_ms(params: &Value) -> u64 {
         params.get("sleep_ms").and_then(Value::as_u64).unwrap_or(0)
     }
+    fn dataset_name(params: &Value) -> String {
+        params
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| "demo".into())
+    }
 }
 
 impl Source for DemoSource {
     fn kind(&self) -> &'static str {
         "demo_source"
+    }
+    fn output_name(&self, params: &Value) -> Option<String> {
+        Some(Self::dataset_name(params))
     }
     fn discover(&self, ctx: &dyn RunContext, params: &Value) -> Result<Dataset> {
         let n = Self::rows(params);
@@ -59,7 +69,7 @@ impl Source for DemoSource {
         ctx.log("info", &format!("demo_source generated {n} rows"));
         Ok(Dataset {
             path,
-            name: "demo".into(),
+            name: Self::dataset_name(params),
             format: dbops_core::DataFormat::Csv,
             rows: Some(n as u64),
             bytes: Some(buf.len() as u64),
@@ -80,18 +90,28 @@ impl CountRows {
             .map(str::to_string)
             .ok_or_else(|| Error::Spec("count_rows 需要 params.input".into()))
     }
+    fn dataset_name(params: &Value) -> String {
+        params
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| "counted".into())
+    }
 }
 
 impl Step for CountRows {
     fn kind(&self) -> &'static str {
         "count_rows"
     }
+    fn output_name(&self, params: &Value) -> Option<String> {
+        Some(Self::dataset_name(params))
+    }
     fn inputs(&self, _ctx: &dyn RunContext, params: &Value) -> Vec<String> {
         Self::input_name(params)
             .map(|s| vec![s])
             .unwrap_or_default()
     }
-    fn run(&self, ctx: &dyn RunContext, upstream: &[Dataset], _params: &Value) -> Result<Dataset> {
+    fn run(&self, ctx: &dyn RunContext, upstream: &[Dataset], params: &Value) -> Result<Dataset> {
         let src = upstream
             .first()
             .ok_or_else(|| Error::Exec("count_rows 缺少上游数据集".into()))?;
@@ -105,7 +125,7 @@ impl Step for CountRows {
         );
         Ok(Dataset {
             path,
-            name: "counted".into(),
+            name: Self::dataset_name(params),
             format: dbops_core::DataFormat::Csv,
             rows: Some(1),
             bytes: None,
