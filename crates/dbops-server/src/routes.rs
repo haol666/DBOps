@@ -49,7 +49,6 @@ async fn static_asset(uri: axum::http::Uri) -> impl IntoResponse {
 
 fn serve_asset(path: &str) -> axum::response::Response {
     use axum::http::{header, StatusCode};
-    use rust_embed::RustEmbed;
     match crate::assets::Assets::get(path) {
         Some(file) => {
             let mime = match path.rsplit('.').next() {
